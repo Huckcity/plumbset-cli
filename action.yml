@@ -1,0 +1,103 @@
+name: Plumbset IFC check
+description: Check IFC models in CI — IDS requirements, schema validation, clash detection and version diff — with Plumbset.
+author: ALGD LTD
+branding:
+  icon: check-square
+  color: blue
+inputs:
+  models:
+    description: IFC model paths (space or newline separated, globs allowed)
+    required: true
+  ids:
+    description: IDS file(s) to check every model against (free)
+    required: false
+  validate:
+    description: Run EXPRESS schema validation (free)
+    required: false
+    default: "true"
+  clash:
+    description: "Clash the models against each other: 'hard', 'touch' or 'clearance' (Pro: needs a CI or Site key)"
+    required: false
+  tolerance:
+    description: Clash tolerance / clearance distance in metres
+    required: false
+    default: "0.01"
+  fail-on:
+    description: "What fails the job: 'ids', 'validate', 'clash' (comma separated)"
+    required: false
+    default: ids
+  version:
+    description: Plumbset CLI version (release tag) to use
+    required: false
+    default: latest
+  licence:
+    description: Plumbset CI or Site licence key (use a secret); only needed for Pro checks
+    required: false
+outputs:
+  report:
+    description: Path of the JSON report
+    value: ${{ steps.run.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - name: Install Plumbset
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64) asset=plumbset-linux-x86_64.tar.gz ;;
+          Linux-ARM64) asset=plumbset-linux-aarch64.tar.gz ;;
+          macOS-ARM64) asset=plumbset-macos-arm64.tar.gz ;;
+          macOS-X64) asset=plumbset-macos-x86_64.tar.gz ;;
+          Windows-X64) asset=plumbset-windows-x86_64.zip ;;
+          *) echo "unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        if [ "${{ inputs.version }}" = latest ]; then base=https://github.com/Huckcity/plumbset-cli/releases/latest/download; else base=https://github.com/Huckcity/plumbset-cli/releases/download/${{ inputs.version }}; fi
+        mkdir -p "$RUNNER_TEMP/plumbset" && cd "$RUNNER_TEMP/plumbset"
+        curl -fsSL "$base/$asset" -o "$asset"
+        case "$asset" in *.zip) unzip -q "$asset" ;; *) tar xzf "$asset" ;; esac
+        echo "$RUNNER_TEMP/plumbset/${asset%%.*}" >> "$GITHUB_PATH"
+    - name: Check models
+      id: run
+      shell: bash
+      env:
+        PLUMBSET_LICENSE: ${{ inputs.licence }}
+        IN_MODELS: ${{ inputs.models }}
+        IN_IDS: ${{ inputs.ids }}
+        IN_VALIDATE: ${{ inputs.validate }}
+        IN_CLASH: ${{ inputs.clash }}
+        IN_TOL: ${{ inputs.tolerance }}
+        IN_FAIL: ${{ inputs.fail-on }}
+      run: |
+        set -uo pipefail
+        shopt -s globstar nullglob
+        report="$RUNNER_TEMP/plumbset-report.json"; echo "report=$report" >> "$GITHUB_OUTPUT"
+        models=(); for m in $IN_MODELS; do for f in $m; do models+=("$f"); done; done
+        fail=0; echo '{"results":[' > "$report"; first=1
+        add() { if [ $first = 0 ]; then echo ',' >> "$report"; fi; first=0; cat >> "$report"; }
+        for m in "${models[@]}"; do
+          if [ "$IN_VALIDATE" = true ]; then
+            out=$(plumbset validate --json "$m"); n=$(echo "$out" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["schema"]))')
+            echo "::group::validate $m ($n issues)"; echo "$out" | head -c 20000; echo "::endgroup::"
+            printf '{"model":"%s","check":"validate","issues":%s}' "$m" "$n" | add
+            if [ "$n" != 0 ] && [[ ",$IN_FAIL," == *",validate,"* ]]; then echo "::error file=$m::$n schema issues"; fail=1; fi
+          fi
+          for s in $IN_IDS; do
+            plumbset ids --json "$s" "$m" > "$RUNNER_TEMP/ids.json"; rc=$?
+            printf '{"model":"%s","check":"ids","ids":"%s","exit":%s,"report":' "$m" "$s" "$rc" | add; cat "$RUNNER_TEMP/ids.json" >> "$report"; echo '}' >> "$report"
+            plumbset ids "$s" "$m" || true
+            if [ $rc != 0 ] && [[ ",$IN_FAIL," == *",ids,"* ]]; then echo "::error file=$m::IDS $s failed"; fail=1; fi
+          done
+        done
+        if [ -n "$IN_CLASH" ] && [ ${#models[@]} -ge 1 ]; then
+          for ((i=0; i<${#models[@]}; i++)); do for ((j=i+1; j<${#models[@]}; j++)); do
+            out=$(plumbset clash "${models[i]}" "${models[j]}" --mode "$IN_CLASH" --tolerance "$IN_TOL" --json); rc=$?
+            if [ $rc = 3 ]; then echo "::error::Clash detection needs a Plumbset CI or Site key in the licence input"; fail=1; continue; fi
+            n=$(echo "$out" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+            echo "${models[i]} × ${models[j]}: $n clashes"
+            printf '{"check":"clash","a":"%s","b":"%s","clashes":%s}' "${models[i]}" "${models[j]}" "$out" | add
+            if [ "$n" != 0 ] && [[ ",$IN_FAIL," == *",clash,"* ]]; then echo "::error::$n clashes between ${models[i]} and ${models[j]}"; fail=1; fi
+          done; done
+        fi
+        echo ']}' >> "$report"
+        exit $fail
