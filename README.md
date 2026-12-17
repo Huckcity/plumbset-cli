@@ -17,7 +17,7 @@ This repository holds the release binaries. Download the archive for your platfo
 
 ```sh
 plumbset info model.ifc
-plumbset validate model.ifc --json                     # schema + implementer rules
+plumbset validate model.ifc --json                     # schema + implementer rules; exit 1 on errors (--strict: warnings too)
 plumbset ids requirements.ids model.ifc                # exit 1 when a requirement fails, 2 for an invalid IDS
 plumbset clash architecture.ifc mep.ifc --tolerance 0.01 --json     # Pro
 plumbset qto model.ifc --json                                       # Pro
@@ -38,10 +38,11 @@ official IDS and validation test suites, BCF-XML test files, the authoring tools
 ## GitHub Actions
 
 ```yaml
-- uses: Huckcity/plumbset-cli@v0.2.0
+- uses: Huckcity/plumbset-cli@v0.2.1
   with:
     models: models/*.ifc
     ids: bep/requirements.ids
+    fail-on: validate,ids   # default: ids
 ```
 
 Plumbset is proprietary software by ALGD LTD (company number NI744090, Omagh, Northern Ireland); use is

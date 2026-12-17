@@ -73,14 +73,17 @@ runs:
         shopt -s globstar nullglob
         report="$RUNNER_TEMP/plumbset-report.json"; echo "report=$report" >> "$GITHUB_OUTPUT"
         models=(); for m in $IN_MODELS; do for f in $m; do models+=("$f"); done; done
-        fail=0; echo '{"results":[' > "$report"; first=1
-        add() { if [ $first = 0 ]; then echo ',' >> "$report"; fi; first=0; cat >> "$report"; }
+        fail=0; echo '{"results":[' > "$report"; rm -f "$report.more"
+        # add runs at the end of a pipe (a subshell), so "not the first result" lives in a file
+        add() { if [ -e "$report.more" ]; then echo ',' >> "$report"; fi; touch "$report.more"; cat >> "$report"; }
         for m in "${models[@]}"; do
           if [ "$IN_VALIDATE" = true ]; then
-            out=$(plumbset validate --json "$m"); n=$(echo "$out" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["schema"]))')
-            echo "::group::validate $m ($n issues)"; echo "$out" | head -c 20000; echo "::endgroup::"
-            printf '{"model":"%s","check":"validate","issues":%s}' "$m" "$n" | add
-            if [ "$n" != 0 ] && [[ ",$IN_FAIL," == *",validate,"* ]]; then echo "::error file=$m::$n schema issues"; fail=1; fi
+            plumbset validate --json "$m" > "$RUNNER_TEMP/validate.json"; rc=$?
+            if [ $rc = 2 ]; then echo "::error file=$m::not a readable IFC file"; printf '{"model":"%s","check":"validate","exit":2}' "$m" | add; fail=1; continue; fi
+            read -r ne nw < <(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); i=r["schema"]+[x for o in r["rules"] if o["outcome"]=="Fail" for x in o["issues"]]; print(sum(x["severity"]=="Error" for x in i), sum(x["severity"]=="Warning" for x in i))' "$RUNNER_TEMP/validate.json")
+            echo "::group::validate $m ($ne errors, $nw warnings)"; plumbset validate "$m" | head -c 20000; echo "::endgroup::"
+            printf '{"model":"%s","check":"validate","exit":%s,"errors":%s,"warnings":%s}' "$m" "$rc" "$ne" "$nw" | add
+            if [ $rc != 0 ] && [[ ",$IN_FAIL," == *",validate,"* ]]; then echo "::error file=$m::$ne schema/rule errors"; fail=1; fi
           fi
           for s in $IN_IDS; do
             plumbset ids --json "$s" "$m" > "$RUNNER_TEMP/ids.json"; rc=$?
