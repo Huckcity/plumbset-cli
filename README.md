@@ -38,7 +38,7 @@ official IDS and validation test suites, BCF-XML test files, the authoring tools
 ## GitHub Actions
 
 ```yaml
-- uses: Huckcity/plumbset-cli@v0.2.1
+- uses: Huckcity/plumbset-cli@v0.2.2
   with:
     models: models/*.ifc
     ids: bep/requirements.ids
