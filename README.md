@@ -26,6 +26,9 @@ plumbset bcf issues.bcf --write issues-3.0.bcf --version 3.0        # reading is
 plumbset licence install PLS1...
 ```
 
+Every command that takes a model also reads `.ifczip`, the zipped IFC that Revit, ArchiCAD and Tekla export,
+without unzipping it first (from v0.2.3).
+
 Free: `info`, `validate`, `ids`, `geom`, reading BCF. Pro, Team, CI and Site plans unlock the rest:
 **[plumbset.app/pricing](https://plumbset.app/pricing/)**. In CI, set `PLUMBSET_LICENSE` to a CI or Site key.
 
@@ -38,7 +41,7 @@ official IDS and validation test suites, BCF-XML test files, the authoring tools
 ## GitHub Actions
 
 ```yaml
-- uses: Huckcity/plumbset-cli@v0.2.2
+- uses: Huckcity/plumbset-cli@v0.2.3
   with:
     models: models/*.ifc
     ids: bep/requirements.ids
